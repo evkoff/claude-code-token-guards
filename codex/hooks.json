@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "python3 -I .codex/token-guards/test_repeat_guard.py", "timeout": 10}
+        ]
+      },
+      {
+        "matcher": "^mcp__.*jira_(search|get_issue)$",
+        "hooks": [
+          {"type": "command", "command": "python3 -I .codex/token-guards/atlassian_read_guard.py", "timeout": 10}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "python3 -I .codex/token-guards/test_repeat_guard.py", "timeout": 10}
+        ]
+      }
+    ]
+  }
+}

@@ -3,8 +3,15 @@
 Denies a read that would pull far more than needed and says which parameter to add.
 Claude retries with the parameter; nothing is blocked for good.
 Only reads are checked. Writes go through the normal permission rules.
+
+Reads the payload of Claude Code or Codex CLI (tool_name, tool_input) or of Antigravity CLI
+(toolCall.name, toolCall.args) and answers in the same format. MCP tool names in
+Antigravity are not documented, so the repo has no Antigravity sample entry for it.
+
+    python3 -I atlassian_read_guard.py --self-test
 """
 import json
+import subprocess
 import sys
 
 MAX_SEARCH = 20
@@ -30,16 +37,54 @@ def problem(tool, args):
 
 def main():
     data = json.load(sys.stdin)
-    reason = problem(data.get("tool_name") or "", data.get("tool_input") or {})
-    if reason:
+    call = data.get("toolCall")
+    agent = "antigravity" if isinstance(call, dict) else "claude"
+    try:
+        if agent == "antigravity":
+            reason = problem(call.get("name") or "", call.get("args") or {})
+        else:
+            reason = problem(data.get("tool_name") or "", data.get("tool_input") or {})
+    except Exception as exc:  # a broken rule must never block the session
+        print(f"atlassian_read_guard: {exc}", file=sys.stderr)
+        reason = None
+    message = f"Read less from Jira: {reason}" if reason else None
+    if agent == "antigravity":
+        # Never "allow": it would skip the user's permission prompts. {} = no opinion.
+        print(json.dumps({"decision": "deny", "reason": message} if message else {}))
+    elif message:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": f"Read less from Jira: {reason}"}}))
+            "permissionDecisionReason": message}}))
+
+
+def self_test():
+    """Check one deny and one no-opinion answer for each payload format."""
+    tool = "mcp__x__jira_search"
+    cases = {
+        "claude": lambda args: {"tool_name": tool, "tool_input": args},
+        "antigravity": lambda args: {"toolCall": {"id": "t", "name": tool, "args": args}},
+    }
+    for agent, build in cases.items():
+        def run(args):
+            done = subprocess.run([sys.executable, "-I", __file__], input=json.dumps(build(args)),
+                                  capture_output=True, text=True)
+            return done.stdout.strip()
+        denied = json.loads(run({"jql": "x"}))
+        if agent == "claude":
+            assert denied["hookSpecificOutput"]["permissionDecision"] == "deny", denied
+            assert run({"jql": "x", "fields": "summary"}) == ""
+        else:
+            assert denied["decision"] == "deny" and "fields" in denied["reason"], denied
+            assert run({"jql": "x", "fields": "summary"}) == "{}"
+    print("self-test passed")
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as exc:  # a broken hook must never block the session
-        print(f"atlassian_read_guard: {exc}", file=sys.stderr)
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    else:
+        try:
+            main()
+        except Exception as exc:  # a broken hook must never block the session
+            print(f"atlassian_read_guard: {exc}", file=sys.stderr)

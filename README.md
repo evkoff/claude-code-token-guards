@@ -1,13 +1,13 @@
 # claude-code-token-guards
 
-Five small Claude Code hooks and one report command that stop wasted tokens. The hooks block repeat test and eval runs, keep Jira reads small, keep a task file in context after compaction, and check edited skills against Anthropic's authoring rules. The command shows token spend per session.
+Five small hooks and one report command that stop wasted tokens. Built for Claude Code. `test_repeat_guard.py` also works in Codex CLI and Antigravity CLI, `atlassian_read_guard.py` in Codex CLI, and the skill checker runs as a plain command (see "Other agents and no agent"). The hooks block repeat test and eval runs, keep Jira reads small, keep a task file in context after compaction, and check edited skills against Anthropic's authoring rules. The command shows token spend per session.
 
 Each script uses only the Python standard library. None of them changes your code.
 
 ## Requirements
 
 - Python 3 with only the standard library. Written and run with Python 3.13.9; other versions are not tested.
-- Claude Code with hooks. The plugin install needs plugin support.
+- Claude Code with hooks. The plugin install needs plugin support. Two scripts also run without Claude Code: see "Other agents and no agent".
 
 ## Install
 
@@ -65,9 +65,9 @@ The event and matcher of each hook are in `hooks/hooks.json`. Copy them from the
 **When it fires:** after a Bash call that runs `pytest` in a skill folder, it stores the newest change time of the skill's files. Before the next `pytest` run, it denies the call if nothing changed. The deny message tells Claude to report the earlier result.
 
 **Assumes:**
-- A skill is a folder `.claude/skills/<name>/`. The command must name that path or run inside it.
-- The stamp is written to `.claude/token-guards/test_stamps/<name>` in the project folder. Delete the stamp to allow a rerun after a crash.
-- A rerun after a failed or crashed run is not detected. Only the file times are compared.
+- A skill is a folder `.claude/skills/<name>/` (or `.agents/skills/<name>/`). The command must name that path or run inside it.
+- The stamp is written to `.claude/token-guards/test_stamps/<name>` in the project folder, or to `.agents/token-guards/test_stamps/<name>` when the skill lives in `.agents/skills/`. Delete the stamp to allow a rerun after a crash.
+- In Claude Code and Codex, a rerun after a failed or crashed run is not detected. Only the file times are compared. In Antigravity, a failed run writes no stamp.
 
 ### eval_guard.py
 
@@ -104,7 +104,7 @@ covers:
 - `.claude/skills/<name>/SKILL.md` with a frontmatter.
 - Eval cases counted in `evals/evals.json`, or as folders in `evals/`.
 - Skills in `~/.claude/skills` and skills that hold a `VERSION` file are skipped.
-- `python3 hooks/skill_lint.py <skill folder>` prints the problems of one skill. `--self-test` checks the checker.
+- `python3 hooks/skill_lint.py <folder>` prints the problems and exits with 1 if there are any. The folder is one skill, or a folder of skills. `--self-test` checks the checker.
 
 ### task_file_hook.py
 
@@ -130,7 +130,7 @@ The deny message says which parameter to add. Claude then retries.
 
 **Assumes:**
 - Jira MCP tools named like those of the `mcp-atlassian` server, with the parameters `fields`, `limit` and `comment_limit`. The matcher in `hooks.json` is `mcp__.*jira_(search|get_issue)$`.
-- Confluence tools are not checked.
+- Other Atlassian tools are not checked.
 
 ### usage_report.py
 
@@ -146,13 +146,73 @@ python3 -I tools/usage_report.py --project-dir ~/.claude/projects/<folder>
 - Claude Code deletes old transcripts (`cleanupPeriodDays`, default 30). An older window is undercounted. The report prints the oldest transcript it still has.
 - `--stop-reasons` lists answers that a Stop hook sent back.
 
+## Other agents and no agent
+
+Three scripts work outside Claude Code. `test_repeat_guard.py` and `atlassian_read_guard.py` read the hook payloads of Codex CLI (the same format as Claude Code) and Antigravity CLI. `skill_lint.py` runs as a plain command.
+
+| Script | Claude Code | Codex CLI | Antigravity CLI | No agent (command line, CI, git pre-commit) |
+|---|---|---|---|---|
+| `skill_lint.py` | Hook (PostToolUse) | As a command | As a command | Yes, as a command |
+| `test_repeat_guard.py` | Hook (PreToolUse, PostToolUse) | Hook. Tested with sample payloads, not yet live | Hook. Tested live: a repeat run was blocked | No: it needs a hook |
+| `atlassian_read_guard.py` | Hook (PreToolUse) | Hook: MCP tools are named `mcp__<server>__<tool>`, as in Claude Code. Tested with sample payloads, not yet live | Reads its payload, but MCP tool names there are not documented, so no sample entry | No: it needs a hook |
+| `eval_guard.py` | Hook | No: it guards skill-creator eval runs, a Claude Code workflow | No: same reason | No |
+| `task_file_hook.py` | Hook | Not built: Codex has compaction events, but how a hook adds text after compaction was not checked | No: it needs a compaction event, and Antigravity has none | No |
+| `usage_report.py` | Command | No: it reads Claude Code's own transcripts | No: same reason | No |
+
+Other agents are not covered: their hook formats were not checked.
+
+### skill_lint.py as a command
+
+```
+python3 -I hooks/skill_lint.py path/to/skills
+```
+
+The folder is one skill, or a folder that holds skills. It checks every direct subfolder with a `SKILL.md`, and every `skills/<name>/` inside it. The exit code is 0 when all skills are clean and 1 when any problem is found.
+
+As a git pre-commit check, in `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: skill-lint
+        name: skill lint
+        entry: python3 -I hooks/skill_lint.py .agents/skills
+        language: system
+        pass_filenames: false
+        files: ^\.agents/skills/
+```
+
+Change the folder in `entry` to where your skills live.
+
+### test_repeat_guard.py in Antigravity CLI
+
+1. Copy `hooks/test_repeat_guard.py` to `<project>/.agents/token-guards/`.
+2. Copy `antigravity/hooks.json` to `<project>/.agents/hooks.json`. If that file exists, add the `token-guards` entry to it.
+3. Skills live in `<project>/.agents/skills/<name>/`.
+
+The command runs with the folder of `hooks.json` as its working directory, so the sample uses paths relative to `.agents/`. The script prints `{"decision": "deny", ...}` to block a rerun, and `{}` when it has no opinion. It never prints `allow`, because that would skip your permission prompts.
+
+Tested live in Antigravity CLI: with a stamp in place, a repeat test run was blocked before it started, and the agent got the reason. The stamp written after a real run was tested with sample payloads only.
+
+### test_repeat_guard.py and atlassian_read_guard.py in Codex CLI
+
+1. Copy `hooks/test_repeat_guard.py` and `hooks/atlassian_read_guard.py` to `<project>/.codex/token-guards/`.
+2. Copy `codex/hooks.json` to `<project>/.codex/hooks.json`. If that file exists, add the entries to it.
+3. Codex runs project hooks only after you trust them: review them with `/hooks` in Codex.
+4. Start Codex in the project folder. Hook commands run in the session's working folder, and the sample uses paths relative to it.
+
+Codex uses the Claude Code payload and answer format, so the scripts need no change. Two folders are used. The scripts sit in `<project>/.codex/token-guards/` (step 1). The stamps go next to the skills, to `<project>/.agents/token-guards/`, because skills live in `<project>/.agents/skills/<name>/`. Built for the documented Codex hook format and tested with sample payloads; not yet tested live.
+
 ## Tests
 
 ```
 python3 hooks/skill_lint.py --self-test
+python3 hooks/test_repeat_guard.py --self-test
+python3 hooks/atlassian_read_guard.py --self-test
 ```
 
-Only `skill_lint.py` has a self-test. The other scripts have none in this repo.
+The other scripts have no self-test in this repo.
 
 ## License
 

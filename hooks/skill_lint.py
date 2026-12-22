@@ -12,13 +12,19 @@ Rules come from Anthropic's page "Skill authoring best practices"
 read 25 Nov 2026). The 5,000-token limit for SKILL.md is our own choice, taken from the
 Agent Skills overview.
 
-    python3 -I skill_lint.py <skill folder>   # print the problems of one skill
+    python3 -I skill_lint.py <folder>         # print the problems; exit code 1 if any
     python3 -I skill_lint.py --self-test      # check the checker on made-up skills
+
+<folder> is one skill (it holds SKILL.md), or a folder of skills: every direct
+subfolder with a SKILL.md is checked, and so is every skills/<name>/ inside it.
+This works in any agent, in CI or in a git pre-commit hook. Without arguments the
+script runs as a Claude Code hook and reads the hook payload from stdin.
 """
 
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -196,6 +202,33 @@ def hook():
         return  # a broken check must never block an edit
 
 
+def find_skills(folder):
+    """Return the skill folders under <folder>: itself, or its subfolders with a SKILL.md."""
+    folder = Path(folder)
+    if (folder / "SKILL.md").is_file():
+        return [folder]
+    found = []
+    for parent in (folder, folder / "skills"):
+        if parent.is_dir():
+            found += [p for p in sorted(parent.iterdir()) if (p / "SKILL.md").is_file()]
+    return found
+
+
+def cli(folder):
+    """Print the problems of every skill found in folder; return the exit code (1 = problems)."""
+    skills = find_skills(folder)
+    if not skills:
+        print(f"no SKILL.md found in {folder} or in its subfolders")
+        return 1
+    failed = False
+    for skill in skills:
+        problems = lint(skill)
+        failed = failed or bool(problems)
+        for problem in problems or ["clean"]:
+            print(problem if len(skills) == 1 else f"{skill.name}: {problem}")
+    return 1 if failed else 0
+
+
 def make_skill(root, name, skill_md, files=None):
     """Create a made-up skill folder for the self-test."""
     skill = Path(root) / ".claude" / "skills" / name
@@ -231,6 +264,20 @@ def self_test():
         assert skill_folder(str(vendored / "SKILL.md")) is None
         assert skill_folder(str(clean / "references" / "a.md")) == clean
         assert skill_folder("/tmp/other/file.md") is None
+    with tempfile.TemporaryDirectory() as root:
+        good_files = {"references/a.md": "## Contents\n" + "line\n" * 120, "evals/evals.json": evals}
+        make_skill(root, "good-skill", good, good_files)
+        folder = Path(root) / ".claude" / "skills"
+        assert [p.name for p in find_skills(folder)] == ["good-skill"]
+        assert [p.name for p in find_skills(Path(root) / ".claude")] == ["good-skill"]  # skills/ inside
+        assert subprocess.run([sys.executable, "-I", __file__, str(folder)],
+                              capture_output=True, text=True).returncode == 0
+        make_skill(root, "bad-skill", "---\nname: bad-skill\ndescription: x\n---\nbody\n")
+        done = subprocess.run([sys.executable, "-I", __file__, str(folder)],
+                              capture_output=True, text=True)
+        assert done.returncode == 1 and "bad-skill: " in done.stdout, done.stdout
+        assert "good-skill: clean" in done.stdout, done.stdout
+        assert cli(Path(root) / "empty-none") == 1
     print("self-test passed")
 
 
@@ -238,7 +285,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
     elif sys.argv[1:]:
-        for problem in lint(sys.argv[1]) or ["clean"]:
-            print(problem)
+        sys.exit(cli(sys.argv[1]))
     else:
         hook()
