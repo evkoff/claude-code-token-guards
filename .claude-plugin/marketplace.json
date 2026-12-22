@@ -1,0 +1,15 @@
+{
+  "name": "token-guards",
+  "description": "One Claude Code plugin: hooks that stop wasted tokens (repeat test and eval runs, large Jira reads, a task file lost at compaction, skill lint) and a token spend report.",
+  "owner": {
+    "name": "Evgeniya Kolesnikov",
+    "url": "https://github.com/evkoff"
+  },
+  "plugins": [
+    {
+      "name": "token-guards",
+      "source": "./",
+      "description": "Hooks that stop wasted tokens in Claude Code (repeat test and eval runs, large Jira reads, task file lost at compaction, skill lint) and a token spend report."
+    }
+  ]
+}

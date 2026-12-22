@@ -1,0 +1,10 @@
+{
+  "name": "token-guards",
+  "description": "Six small Claude Code scripts that stop wasted tokens: repeat test runs, repeat eval runs, unneeded Jira reads, lost task files after compaction, skill-rule faults, and a spend report.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Evgeniya Kolesnikov",
+    "url": "https://github.com/evkoff"
+  },
+  "license": "MIT"
+}
