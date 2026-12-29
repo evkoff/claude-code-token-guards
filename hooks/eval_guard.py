@@ -31,9 +31,12 @@ writes (mkdir, cp, mv, touch, tee, rsync, a redirect `>`). A Bash call that only
 writes nothing. A failed run can run again after its stamp
 `iteration-<M>/<case>/case-hash.txt` is deleted.
 
-The skills folder comes from the path in the call when it holds `/.claude/skills/`,
-else from CLAUDE_PROJECT_DIR. An unknown skill, case or covered part never blocks: the
-hook tells Claude, so the gap gets fixed.
+The skills folder is the first of these that holds the skill:
+1. the folder in the call, when the call names the full path (`/...` or `~/...`);
+2. the skills folder of CLAUDE_PROJECT_DIR (or of the current folder).
+So a call that names the workspace by a relative path such as `../X/.claude/skills/`
+is still checked. An unknown skill, case or covered part never blocks: the hook tells
+Claude, so the gap gets fixed.
 """
 from __future__ import annotations
 
@@ -294,12 +297,24 @@ def baseline_reason_ok(run: Path, workspace: Path) -> bool:
     return False
 
 
+def skills_base(prefix: str, skill: str, skills_dirs: tuple) -> Path:
+    """Pick the skills folder for one workspace: the first one that holds the skill.
+    The path in the call comes first. A relative path such as `../X/.claude/skills/` reads
+    as the false absolute path `/X/.claude/skills`; it holds no skill, so the folders follow.
+    """
+    named = (Path(prefix).expanduser(),) if prefix else ()
+    for folder in (*named, *skills_dirs):
+        if (folder / skill / "SKILL.md").is_file():
+            return folder
+    return (*named, *skills_dirs)[0]
+
+
 def check(text: str, skills_dir: Path, tool_name: str = "Bash") -> tuple[str | None, list]:
     """Return (deny reason or None, notes for Claude) for one tool call."""
     start = is_start(tool_name, text)
     notes, writes = [], []
     for prefix, skill, num, case_name, arm in sorted(set(ITERATION.findall(text))):
-        base = Path(prefix).expanduser() if prefix else skills_dir
+        base = skills_base(prefix, skill, (skills_dir,))
         n, skill_dir, workspace = int(num), base / skill, base / f"{skill}-workspace"
         if not (skill_dir / "SKILL.md").is_file():
             notes.append(f"eval_guard: no skill folder {skill_dir}, so this call was not checked. "
